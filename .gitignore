@@ -1,0 +1,45 @@
+# Dependencias Node
+node_modules/
+
+# Dependencias Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+python_modules/
+
+# Entornos virtuales Python
+.venv/
+venv/
+env/
+.venv-workers/
+.venv-*/
+
+# Vite / build
+dist/
+.vite/
+*.local
+
+# Cloudflare Wrangler
+.wrangler/
+worker/.wrangler/
+
+# Variables de entorno y credenciales
+.env
+.env.local
+.env.*.local
+*.txt
+!requirements.txt
+
+# Herramientas locales del editor / asistentes
+.claude/
+.vscode/
+.idea/
+
+# Sistema / editor
+.DS_Store
+Thumbs.db
+*.log
+
+# Test / coverage
+coverage/
+.pytest_cache/
