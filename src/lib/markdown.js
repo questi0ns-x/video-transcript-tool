@@ -24,7 +24,7 @@ export function groupSegments(segments, maxSeconds = 20) {
     }
     current.texts.push(seg.text);
   }
-  return blocks.map((b) => ({ start: b.start, text: b.texts.join(" ") }));
+  return blocks.map((b) => ({ start: b.start, text: b.texts.join(" ").replace(/\s+/g, " ").trim() }));
 }
 
 export function toMarkdown(result) {

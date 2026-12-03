@@ -54,7 +54,7 @@ def _friendly(err: Exception) -> ExtractError:
 
 
 def _base_opts(settings: Settings) -> dict:
-    opts = {"quiet": True, "no_warnings": True, "noplaylist": True}
+    opts = {"quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True}
     if settings.cookies_file:
         opts["cookiefile"] = settings.cookies_file
     return opts

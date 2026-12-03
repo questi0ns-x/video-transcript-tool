@@ -1,4 +1,4 @@
-import { PLATFORM_LABELS } from "./markdown";
+import { PLATFORM_LABELS } from "./markdown.js";
 
 const MAX_TITLE = 120;
 

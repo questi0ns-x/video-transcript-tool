@@ -15,6 +15,14 @@ test("groups segments into blocks of at most 20s", () => {
   ]);
 });
 
+test("groupSegments collapses repeated whitespace from captions", () => {
+  const segs = [
+    { start: 0, duration: 2, text: "en la  orilla " },
+    { start: 2, duration: 2, text: " del  río" },
+  ];
+  expect(groupSegments(segs)).toEqual([{ start: 0, text: "en la orilla del río" }]);
+});
+
 test("groupSegments of empty list", () => {
   expect(groupSegments([])).toEqual([]);
 });

@@ -8,6 +8,8 @@ dependencies = [
     "uvicorn",
     "yt-dlp[default,curl-cffi]",
     "faster-whisper",
+    # faster-whisper 1.2.x pasa metadata_errors a av.open (PyAV 15+ lo quito); 14.1 tiene wheels para Windows y Linux
+    "av>=14.1,<14.2",
     "requests",
 ]
 

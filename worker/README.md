@@ -1,70 +1,57 @@
-# yt-transcript-worker
+# video-transcript-worker
 
-Backend (Cloudflare Python Worker) para [yt-transcript](../README.md).
-Todo el codigo vive en `src/main.py` (FastAPI sobre `workers-py`) y usa
-directamente `youtube-transcript-api` para obtener subtitulos. Sirve:
+Worker de Cloudflare (Python, FastAPI sobre `workers-py`) para
+[video-transcript-tool](../README.md).
 
-- `GET /transcript?video_id=...&lang=...` (YouTube)
-- `GET /metadata?url=...&platform=...` (TikTok/Instagram, solo metadata
-  publica via oEmbed oficial)
-- `GET /health`
+- `POST /jobs` `{"url"}` — si es YouTube intenta los subtítulos aquí
+  mismo (`youtube-transcript-api`, caché KV 6 h). Si no hay, YouTube
+  bloquea o es TikTok, crea un trabajo en el servidor propio.
+- `GET /jobs/{id}` — estado del trabajo en el servidor.
+- `POST /register` `{"url"}` — el servidor registra la URL de su túnel
+  (cabecera `X-Server-Secret`). Se guarda en KV (`server_url`).
+- `GET /transcript?video_id=...` — subtítulos de YouTube.
+- `GET /health`.
 
-## Extraccion de YouTube
+Todo salvo `/health` y `/register` exige la cabecera `X-Access-Code`.
+La lógica pura está en `src/logic.py` (con tests en `tests/`).
 
-El Worker usa `youtube-transcript-api`, que puede fallar con `503` si
-YouTube bloquea la IP saliente del Worker. Para mitigarlo, se puede
-configurar un proxy residencial de Webshare via las variables de
-entorno `WEBSHARE_USERNAME` / `WEBSHARE_PASSWORD` (ver
-`get_proxy_config` en `src/main.py`); sin ellas, el Worker sale
-directamente con la IP de Cloudflare, que YouTube bloquea con mas
-frecuencia.
+## Secretos y variables
 
-## Desarrollo local
-
-Este es un Python Worker, asi que se gestiona con `pywrangler` (via
-`uv`), **no** con `wrangler` directamente: `wrangler dev` falla porque
-el paquete `workers` que trae Pyodide por defecto no incluye el puente
-ASGI (`workers.asgi`) que usa `src/main.py`. `pywrangler` lee
-`pyproject.toml`/`pylock.toml` y empaqueta las dependencias correctas
-(incluido `workers-py`, que si trae `asgi`) antes de arrancar.
+| Nombre | Qué es |
+|---|---|
+| `ACCESS_CODE` | Código que escriben los socios en la web |
+| `SERVER_SECRET` | Secreto compartido con el servidor |
+| `SERVER_URL` | Solo en local: URL fija del servidor (en producción va en KV) |
+| `WEBSHARE_USERNAME` / `WEBSHARE_PASSWORD` | Opcional: proxy para que YouTube bloquee menos los subtítulos |
 
 ```bash
-uv sync
-uv run pywrangler dev
+npx wrangler secret put ACCESS_CODE
+npx wrangler secret put SERVER_SECRET
 ```
 
-## Deploy
-
-```bash
-export CLOUDFLARE_API_TOKEN=...
-uv run pywrangler deploy
-```
-
-El token necesita permiso "Workers Scripts: Edit" con "Account
-Resources" apuntando a tu cuenta.
-
-## Cache de transcripts (opcional, gratis)
-
-Si dos personas piden el mismo video, la segunda puede servirse desde
-cache en vez de volver a golpear YouTube (reduce cuantas veces se
-dispara un bloqueo). Usa un namespace de Cloudflare KV, gratis dentro
-del tier free (100k lecturas/dia, 1k escrituras/dia). Sin configurar,
-el Worker funciona igual, solo que sin cache.
+## KV
 
 ```bash
 npx wrangler kv namespace create TRANSCRIPT_CACHE
 ```
 
-Copia el `id` que te devuelva y descomenta el binding `kv_namespaces`
-en `wrangler.jsonc` con ese id. TTL de cache: 6 horas
-(`CACHE_TTL_SECONDS` en `src/main.py`).
+Pon el `id` en `wrangler.jsonc` (sustituye `REPLACE_WITH_NEW_KV_ID`).
 
-## Variables de entorno
+## Local
 
-- `WEBSHARE_USERNAME` / `WEBSHARE_PASSWORD` (opcional): credenciales
-  del proxy residencial de Webshare para reducir bloqueos de YouTube.
+`pywrangler dev` no funciona en Windows; usa `uv run python dev_server.py`
+(mismo código, KV en memoria, variables de `.dev.vars`). Copia
+`.dev.vars.example` a `.dev.vars`.
 
-Los origenes permitidos para CORS estan hardcodeados en `src/main.py`
+## Deploy
+
+Desde Linux/macOS (o el VPS):
+
+```bash
+uv sync
+export CLOUDFLARE_API_TOKEN=...   # permiso "Workers Scripts: Edit" + "Workers KV Storage: Edit"
+uv run pywrangler deploy
+```
+
+Los orígenes CORS permitidos están en `src/main.py`
 (`https://questi0ns-x.github.io` y `http://localhost:5173`).
-
-No hay rate limiting implementado actualmente en el Worker Python.

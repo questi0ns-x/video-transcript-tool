@@ -1,67 +1,68 @@
-# yt-transcript
+# video-transcript-tool
 
-Interfaz web para extraer la transcripcion completa de cualquier video de
-YouTube, sin anuncios ni recaptchas.
+Pega una lista de vídeos de YouTube y TikTok y descarga un `.zip` con un
+`.md` por vídeo (con marcas de tiempo), listo para pasárselo a otra IA.
 
-El backend (proxy serverless en Cloudflare Workers) vive en
-[`/worker`](worker/) dentro de este mismo repositorio y se configura
-mediante la variable de entorno `VITE_WORKER_URL`.
+- Nombre de cada archivo: `<Título> - YouTube.md` / `<Título> - TikTok.md`.
+- Si un vídeo no tiene subtítulos, su audio se transcribe con Whisper en
+  nuestro propio servidor. Todo es gratis.
+- Los vídeos que fallan aparecen en `_errores.txt` dentro del zip.
 
-## Configurar el secreto en GitHub
+## Cómo está montado
 
-1. En el repo de GitHub, ve a **Settings > Secrets and variables >
-   Actions**.
-2. Crea un secreto de Actions (no de variables) llamado
-   `VITE_WORKER_URL` con la URL de tu Worker, por ejemplo:
-   ```
-   https://yt-transcript-worker.tu-subdominio.workers.dev
-   ```
+```
+Navegador (GitHub Pages)  ──►  Worker de Cloudflare  ──►  Servidor propio (VPS)
+lista, cola, zip               subtítulos de YouTube       yt-dlp + faster-whisper
+                               reenvía el resto            vía túnel de Cloudflare
+```
 
-## Desplegar
+- `src/` — web (React + Vite). La lógica está en `src/lib/` con tests.
+- `worker/` — Worker de Cloudflare (Python). Ver [`worker/README.md`](worker/README.md).
+- `server/` — servidor de transcripción. Ver [`server/README.md`](server/README.md).
 
-1. En **Settings > Pages**, en "Build and deployment" elige **GitHub
-   Actions** (no "Deploy from a branch").
-2. Haz push a `main`. El workflow en `.github/workflows/deploy.yml`
-   instala dependencias, construye con `VITE_WORKER_URL` y publica el
-   sitio en cada push.
+## Código de acceso
 
-El sitio quedara en `https://questi0ns-x.github.io/yt-transcript-tool/`.
-
-## Desarrollo local
+La web pide un código la primera vez (se guarda en el navegador). Es el
+secreto `ACCESS_CODE` del Worker. Para cambiarlo (por ejemplo, si se
+filtra):
 
 ```bash
+cd worker && npx wrangler secret put ACCESS_CODE
+```
+
+y pasad el nuevo código a los socios; la web pedirá el nuevo al fallar.
+
+## Probar todo en local (Windows)
+
+Tres terminales:
+
+```bash
+# 1. Servidor (la primera vez descarga el modelo de Whisper, ~500 MB)
+cd server && uv sync
+SERVER_SECRET=s uv run uvicorn app.main:build --factory --host 127.0.0.1 --port 8787
+
+# 2. Worker (copia worker/.dev.vars.example a worker/.dev.vars)
+cd worker && uv sync && uv run python dev_server.py      # http://localhost:8788
+
+# 3. Web
 npm install
+VITE_WORKER_URL=http://localhost:8788 npm run dev        # http://localhost:5173
 ```
 
-Crea un `.env` (no lo commitees):
+`pywrangler dev` no funciona en Windows, por eso el Worker se arranca con
+`dev_server.py` (mismo código sobre Python normal).
 
-```
-VITE_WORKER_URL=https://yt-transcript-worker.tu-subdominio.workers.dev
-```
+## Tests
 
 ```bash
-npm run dev
+npm test                          # web
+cd server && uv run pytest        # servidor
+cd worker && uv run pytest        # lógica del Worker
 ```
 
-## Limitaciones actuales
+## Despliegue
 
-- Solo YouTube esta soportado. Se aceptan enlaces `youtube.com/watch`,
-  `youtu.be`, `youtube.com/shorts` y `youtube.com/embed`; cualquier otro
-  dominio se rechaza antes de llamar al backend.
-- Solo se obtienen subtitulos publicos existentes (manuales o
-  autogenerados). No hay transcripcion por voz (Speech-to-Text): si el
-  video no tiene subtitulos publicos, no se puede extraer texto.
-- YouTube puede bloquear ocasionalmente la IP saliente del Worker
-  (error `503`). Ver [`worker/README.md`](worker/README.md) para
-  como mitigarlo con un proxy de Webshare.
-- TikTok e Instagram no estan soportados todavia (sin transcript). El
-  Worker puede devolver metadata publica basica via oEmbed si se le
-  pide explicitamente en `/metadata`.
-
-## Privacidad
-
-- Esta app (frontend) no almacena la URL ni la transcripcion en ningun
-  servidor propio; todo el procesamiento visible ocurre en tu navegador.
-- La URL se envia al Worker de Cloudflare (repositorio separado) para
-  obtener los subtitulos publicos del video. Consulta ese repositorio
-  para conocer que datos procesa y si los cachea.
+- Web: push a `main` → GitHub Actions publica en GitHub Pages. Necesita el
+  secreto de Actions `VITE_WORKER_URL` y Pages configurado con "GitHub
+  Actions".
+- Worker y servidor: ver sus README.
