@@ -8,9 +8,16 @@ set -euo pipefail
 APP=/opt/video-transcript-tool
 ENV_FILE=/etc/vtt.env
 
-echo "== paquetes"
-apt-get update -qq
-apt-get install -y -qq ffmpeg curl unzip ca-certificates >/dev/null
+# Solo se usa apt si falta algo: en un VPS compartido no queremos tocar el
+# estado de dpkg de otros paquetes. ffmpeg no es imprescindible (yt-dlp no
+# convierte el audio y faster-whisper lo decodifica con PyAV).
+missing=()
+for pkg in curl unzip; do command -v "$pkg" >/dev/null || missing+=("$pkg"); done
+if [ ${#missing[@]} -gt 0 ]; then
+  echo "== paquetes: ${missing[*]}"
+  apt-get update -qq
+  apt-get install -y -qq "${missing[@]}" ca-certificates >/dev/null
+fi
 
 if ! command -v cloudflared >/dev/null; then
   echo "== cloudflared"
