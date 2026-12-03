@@ -1,5 +1,5 @@
 [project]
-name = "yt-transcript-worker"
+name = "video-transcript-worker"
 version = "1.0.0"
 description = "Cloudflare Python Worker"
 requires-python = ">=3.12"
@@ -10,6 +10,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "pytest",
     "workers-py",
     "workers-runtime-sdk",
 ]

@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "yt-transcript-worker",
+  "name": "video-transcript-worker",
   "main": "src/main.py",
   "compatibility_date": "2025-12-01",
   "compatibility_flags": ["python_workers"],
@@ -8,6 +8,6 @@
     "enabled": true
   },
   "kv_namespaces": [
-    { "binding": "TRANSCRIPT_CACHE", "id": "c230ab9122014be88c991453ebf4e766" }
+    { "binding": "TRANSCRIPT_CACHE", "id": "REPLACE_WITH_NEW_KV_ID" }
   ]
 }

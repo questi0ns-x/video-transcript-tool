@@ -1,5 +1,5 @@
 {
-  "name": "yt-transcript-worker",
+  "name": "video-transcript-worker",
   "private": true,
   "version": "1.0.0",
   "type": "module",

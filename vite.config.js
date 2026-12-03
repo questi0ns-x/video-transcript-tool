@@ -4,8 +4,9 @@ import tailwindcss from "@tailwindcss/vite";
 
 // GitHub Pages sirve el sitio en /<usuario>/<repo>/, y Vite necesita
 // saberlo para que las rutas de los assets no rompan en produccion.
-// Repo: questi0ns-x/yt-transcript-tool -> base "/yt-transcript-tool/"
+// Repo: questi0ns-x/video-transcript-tool -> base "/video-transcript-tool/"
 export default defineConfig({
-  base: "/yt-transcript-tool/",
+  base: "/video-transcript-tool/",
   plugins: [react(), tailwindcss()],
+  test: { environment: "node", passWithNoTests: true },
 });
