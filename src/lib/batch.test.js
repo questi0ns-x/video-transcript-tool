@@ -29,7 +29,7 @@ test("immediate captions finish without polling", async () => {
   expect(api.getJob).not.toHaveBeenCalled();
 });
 
-test("queued job is polled every 4000ms until done", async () => {
+test("polling slows down with queue position and while running", async () => {
   const api = {
     submitJob: vi.fn(async () => queued("j1", 2)),
     getJob: vi
@@ -40,11 +40,18 @@ test("queued job is polled every 4000ms until done", async () => {
   };
   const rec = recorder();
   const p = runBatch([tt(1)], api, { onUpdate: rec.onUpdate });
-  await vi.advanceTimersByTimeAsync(3999);
+  // posición 2 → 2 × 4000 ms
+  await vi.advanceTimersByTimeAsync(7999);
   expect(api.getJob).toHaveBeenCalledTimes(0);
   await vi.advanceTimersByTimeAsync(1);
   expect(api.getJob).toHaveBeenCalledTimes(1);
-  await vi.advanceTimersByTimeAsync(8000);
+  // posición 1 → 4000 ms
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(api.getJob).toHaveBeenCalledTimes(2);
+  // running → 2 × 4000 ms
+  await vi.advanceTimersByTimeAsync(7999);
+  expect(api.getJob).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
   await p;
   expect(rec.states[0].map((s) => s.state)).toEqual(["submitting", "waiting", "waiting", "running", "done"]);
   expect(rec.states[0][1].position).toBe(2);
@@ -112,25 +119,37 @@ test("polling does not block new submits", async () => {
   await vi.advanceTimersByTimeAsync(5000);
 });
 
-test("transient poll errors are retried, three in a row fail the item", async () => {
-  const netErr = () => Object.assign(new Error("No se pudo conectar con el servicio."), { code: "NETWORK" });
-  const api = {
-    submitJob: async () => queued("j"),
-    getJob: vi.fn().mockRejectedValueOnce(netErr()).mockResolvedValueOnce(done({ ok: 1 })),
-  };
+test("server outage under two minutes does not fail a running job", async () => {
+  const down = () => Object.assign(new Error("El servidor de transcripción está apagado o no responde."), { code: "NETWORK" });
+  const getJob = vi.fn();
+  for (let i = 0; i < 29; i++) getJob.mockRejectedValueOnce(down());
+  getJob.mockResolvedValueOnce(done({ ok: 1 }));
   const rec = recorder();
-  const p = runBatch([tt(1)], api, { onUpdate: rec.onUpdate });
-  await vi.advanceTimersByTimeAsync(8000);
+  const p = runBatch([tt(1)], { submitJob: async () => queued("j"), getJob }, { onUpdate: rec.onUpdate });
+  await vi.advanceTimersByTimeAsync(200000);
   await p;
   expect(rec.last(0).state).toBe("done");
+});
 
-  const api2 = { submitJob: async () => queued("j"), getJob: vi.fn(async () => Promise.reject(netErr())) };
-  const rec2 = recorder();
-  const p2 = runBatch([tt(1)], api2, { onUpdate: rec2.onUpdate });
-  await vi.advanceTimersByTimeAsync(20000);
-  await p2;
-  expect(rec2.last(0)).toMatchObject({ state: "error", error: "No se pudo conectar con el servicio." });
-  expect(api2.getJob).toHaveBeenCalledTimes(3);
+test("server outage of 30 consecutive polls fails the item", async () => {
+  const down = () => Object.assign(new Error("El servidor de transcripción está apagado o no responde."), { code: "NETWORK" });
+  const getJob = vi.fn(async () => Promise.reject(down()));
+  const rec = recorder();
+  const p = runBatch([tt(1)], { submitJob: async () => queued("j"), getJob }, { onUpdate: rec.onUpdate });
+  await vi.advanceTimersByTimeAsync(300000);
+  await p;
+  expect(rec.last(0)).toMatchObject({ state: "error", error: "El servidor de transcripción está apagado o no responde." });
+  expect(getJob).toHaveBeenCalledTimes(30);
+});
+
+test("api maps Worker 503 on getJob to a retryable NETWORK error", async () => {
+  const { createApi } = await import("./api");
+  const api = createApi({
+    workerUrl: "w",
+    accessCode: "x",
+    fetchImpl: async () => ({ status: 503, ok: false, json: async () => ({ detail: "El servidor de transcripción está apagado o no responde." }) }),
+  });
+  await expect(api.getJob("j")).rejects.toMatchObject({ code: "NETWORK", message: "El servidor de transcripción está apagado o no responde." });
 });
 
 test("AUTH error fails every pending item and stops", async () => {

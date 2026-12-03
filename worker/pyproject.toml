@@ -11,6 +11,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest",
+    "httpx",
     "uvicorn",
     "workers-py",
     "workers-runtime-sdk",

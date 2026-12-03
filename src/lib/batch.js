@@ -1,4 +1,15 @@
-const MAX_POLL_FAILURES = 3;
+// ~2 min de fallos seguidos (reinicio del servidor, cambio de URL del
+// tunel) antes de dar el video por fallido.
+const MAX_POLL_FAILURES = 30;
+const MAX_POSITION_FACTOR = 8;
+
+// Sondear menos cuanto mas atras en la cola: ahorra peticiones del plan
+// gratuito de Cloudflare en lotes grandes.
+function nextDelay(status, pollMs) {
+  if (status?.status === "running") return pollMs * 2;
+  if (status?.status === "queued") return pollMs * Math.min(Math.max(status.position || 1, 1), MAX_POSITION_FACTOR);
+  return pollMs;
+}
 
 function sleep(ms, signal) {
   return new Promise((resolve) => {
@@ -73,11 +84,15 @@ export async function runBatch(items, api, { concurrency = 3, pollMs = 4000, onU
 
     const jobId = status.jobId;
     let failures = 0;
+    let delay = nextDelay(status, pollMs);
     while (!finished.has(i) && !stopped()) {
-      await sleep(pollMs, signal);
+      await sleep(delay, signal);
       if (stopped()) return;
+      delay = pollMs;
       try {
-        fromStatus(i, await api.getJob(jobId));
+        const current = await api.getJob(jobId);
+        fromStatus(i, current);
+        delay = nextDelay(current, pollMs);
         failures = 0;
       } catch (err) {
         if (err.code === "AUTH") {

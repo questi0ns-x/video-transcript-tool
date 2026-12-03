@@ -103,6 +103,24 @@ def test_uses_subtitles_when_present(monkeypatch):
     }
 
 
+def test_subtitle_download_failure_falls_back_to_whisper(monkeypatch):
+    def blocked(url, timeout):
+        raise extract_mod.requests.HTTPError("429 Too Many Requests")
+
+    monkeypatch.setattr(extract_mod.requests, "get", blocked)
+    ydl = FakeYDL(info=yt_info(subtitles={"es": [{"ext": "vtt", "url": "u"}]}))
+    result = extract("https://youtu.be/aaaaaaaaaaa", settings(), ydl_factory=ydl, transcriber=fake_transcriber)
+    assert result["source"] == "whisper"
+    assert ydl.downloaded is True
+
+
+def test_empty_subtitles_fall_back_to_whisper(monkeypatch):
+    monkeypatch.setattr(extract_mod.requests, "get", lambda url, timeout: FakeResp("WEBVTT\n\n"))
+    ydl = FakeYDL(info=yt_info(subtitles={"es": [{"ext": "vtt", "url": "u"}]}))
+    result = extract("https://youtu.be/aaaaaaaaaaa", settings(), ydl_factory=ydl, transcriber=fake_transcriber)
+    assert result["source"] == "whisper"
+
+
 def test_falls_back_to_whisper_and_cleans_audio():
     ydl = FakeYDL(info=yt_info())
     result = extract("https://youtu.be/aaaaaaaaaaa", settings(), ydl_factory=ydl, transcriber=fake_transcriber)

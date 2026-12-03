@@ -39,8 +39,11 @@ fi
 
 echo "== usuario vtt"
 id vtt >/dev/null 2>&1 || useradd --system --home-dir "$APP" --shell /usr/sbin/nologin vtt
-mkdir -p "$APP/.models" "$APP/.cache"
-chown -R vtt:vtt "$APP"
+# El codigo y el entorno Python son de root (vtt no puede modificar lo que
+# root ejecuta); vtt solo escribe en la cache y en los modelos de Whisper.
+mkdir -p "$APP/.models" "$APP/.cache/vtt"
+chown -R root:root "$APP"
+chown -R vtt:vtt "$APP/.models" "$APP/.cache/vtt"
 
 if [ ! -f "$ENV_FILE" ]; then
   echo "== $ENV_FILE (nuevo, con secreto aleatorio)"
@@ -59,7 +62,7 @@ chmod 640 "$ENV_FILE"
 
 echo "== dependencias Python"
 cd "$APP/server"
-sudo -u vtt env HOME="$APP" UV_CACHE_DIR="$APP/.cache/uv" /usr/local/bin/uv sync --no-dev --quiet
+env UV_CACHE_DIR=/root/.cache/uv UV_PYTHON_INSTALL_DIR=/opt/vtt-python /usr/local/bin/uv sync --no-dev --quiet
 
 echo "== servicios"
 cp "$APP"/server/deploy/vtt-*.service /etc/systemd/system/

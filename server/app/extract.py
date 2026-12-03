@@ -78,13 +78,17 @@ def extract(url: str, settings: Settings, ydl_factory=yt_dlp.YoutubeDL, transcri
             f"El vídeo dura más de {settings.max_duration_min} min (límite del servidor)."
         )
 
+    segments = []
     track = pick_track(info)
     if track:
         lang, source, sub_url = track
-        resp = requests.get(sub_url, timeout=30)
-        resp.raise_for_status()
-        segments = parse_vtt(resp.text)
-    else:
+        try:
+            resp = requests.get(sub_url, timeout=30)
+            resp.raise_for_status()
+            segments = parse_vtt(resp.text)
+        except requests.RequestException:
+            segments = []
+    if not segments:
         lang, segments = _transcribe_audio(url, settings, ydl_factory, transcriber)
         source = "whisper"
 

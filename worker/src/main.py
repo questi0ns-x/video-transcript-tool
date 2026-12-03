@@ -12,6 +12,7 @@ Todos salvo /health y /register exigen la cabecera X-Access-Code.
 """
 
 import json
+import time
 import os
 
 import requests
@@ -32,6 +33,7 @@ from youtube_transcript_api.proxies import WebshareProxyConfig
 
 from logic import (
     JOB_LOST_MESSAGE,
+    SERVER_DOWN_MESSAGE,
     access_ok,
     classify_url,
     done_status,
@@ -175,10 +177,18 @@ async def youtube_captions(env, video_id: str, url: str, lang: str | None = None
 # ---------- Servidor propio ----------
 
 
+_server_url_cache = {"value": None, "at": 0.0}
+SERVER_URL_CACHE_SECONDS = 30
+
+
 async def server_url(env) -> str | None:
     override = env_get(env, "SERVER_URL")
     if override:
         return override.rstrip("/")
+    # Cache por instancia para no gastar una lectura de KV en cada sondeo.
+    now = time.monotonic()
+    if _server_url_cache["value"] and now - _server_url_cache["at"] < SERVER_URL_CACHE_SECONDS:
+        return _server_url_cache["value"]
     kv = kv_of(env)
     if kv is None:
         return None
@@ -186,7 +196,9 @@ async def server_url(env) -> str | None:
         value = await kv.get(SERVER_URL_KEY)
     except Exception:
         return None
-    return value.rstrip("/") if value else None
+    value = value.rstrip("/") if value else None
+    _server_url_cache.update(value=value, at=now)
+    return value
 
 
 def server_headers(env) -> dict:
@@ -242,17 +254,21 @@ async def create_job(req: JobRequest, request: Request):
 @app.get("/jobs/{job_id}", dependencies=[Depends(require_access)])
 async def get_job(job_id: str, request: Request):
     env = request.scope.get("env")
+    # Un servidor inalcanzable aqui es casi siempre temporal (reinicio,
+    # cambio de URL del tunel): 503 para que la web reintente en vez de dar
+    # por perdido un trabajo que puede seguir en marcha.
+    unavailable = HTTPException(status_code=503, detail=SERVER_DOWN_MESSAGE)
     base = await server_url(env)
     if not base:
-        return server_down_status()
+        raise unavailable
     try:
         resp = requests.get(f"{base}/jobs/{job_id}", headers=server_headers(env), timeout=SERVER_TIMEOUT)
     except requests.RequestException:
-        return server_down_status()
+        raise unavailable
     if resp.status_code == 404:
         raise HTTPException(status_code=404, detail=JOB_LOST_MESSAGE)
     if resp.status_code != 200:
-        return server_down_status()
+        raise unavailable
     return resp.json()
 
 
@@ -267,6 +283,7 @@ async def register(req: RegisterRequest, request: Request, x_server_secret: str 
     if kv is None:
         raise HTTPException(status_code=500, detail="KV no configurado.")
     await kv.put(SERVER_URL_KEY, req.url)
+    _server_url_cache.update(value=req.url.rstrip("/"), at=time.monotonic())
     return {"status": "ok", "url": req.url}
 
 
