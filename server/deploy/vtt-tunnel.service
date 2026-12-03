@@ -1,0 +1,14 @@
+[Unit]
+Description=video-transcript-tool: tunel rapido de Cloudflare
+After=vtt-server.service network-online.target
+Wants=network-online.target
+
+[Service]
+User=vtt
+Environment=HOME=/opt/video-transcript-tool
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8787 --metrics 127.0.0.1:20241
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

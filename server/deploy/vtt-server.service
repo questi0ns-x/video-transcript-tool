@@ -1,0 +1,20 @@
+[Unit]
+Description=video-transcript-tool: servidor de transcripcion
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=vtt
+WorkingDirectory=/opt/video-transcript-tool/server
+EnvironmentFile=/etc/vtt.env
+Environment=PATH=/opt/deno/bin:/opt/video-transcript-tool/server/.venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/opt/video-transcript-tool
+Environment=HF_HOME=/opt/video-transcript-tool/.models
+ExecStart=/opt/video-transcript-tool/server/.venv/bin/uvicorn app.main:build --factory --host 127.0.0.1 --port 8787
+Restart=always
+RestartSec=5
+MemoryMax=2G
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

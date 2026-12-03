@@ -1,0 +1,15 @@
+[Unit]
+Description=video-transcript-tool: registra la URL del tunel en el Worker
+After=vtt-tunnel.service
+Wants=vtt-tunnel.service
+
+[Service]
+User=vtt
+WorkingDirectory=/opt/video-transcript-tool/server
+EnvironmentFile=/etc/vtt.env
+ExecStart=/opt/video-transcript-tool/server/.venv/bin/python -m app.register
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
