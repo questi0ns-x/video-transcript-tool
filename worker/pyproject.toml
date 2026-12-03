@@ -11,6 +11,10 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest",
+    "uvicorn",
     "workers-py",
     "workers-runtime-sdk",
 ]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

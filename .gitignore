@@ -45,3 +45,4 @@ coverage/
 .pytest_cache/
 # Superpowers workspace
 .superpowers/
+.dev.vars

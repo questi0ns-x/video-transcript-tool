@@ -1,0 +1,4 @@
+ACCESS_CODE=cambia-esto
+SERVER_SECRET=cambia-esto-tambien
+# Solo en local; en produccion la URL la registra el servidor en KV
+SERVER_URL=http://127.0.0.1:8787

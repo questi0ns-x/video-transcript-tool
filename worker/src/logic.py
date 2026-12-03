@@ -1,0 +1,81 @@
+"""Logica pura del Worker (sin imports de `workers`), testeable con pytest."""
+
+import hmac
+import re
+from urllib.parse import parse_qs, urlparse
+
+SERVER_DOWN_MESSAGE = "El servidor de transcripción está apagado o no responde."
+JOB_LOST_MESSAGE = "El trabajo se perdió (el servidor se reinició)."
+
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
+TIKTOK_HOSTS = {"tiktok.com", "www.tiktok.com", "m.tiktok.com"}
+TIKTOK_SHORT_HOSTS = {"vm.tiktok.com", "vt.tiktok.com"}
+VIDEO_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{11}$")
+
+
+def _youtube_id(parsed) -> str | None:
+    host = parsed.hostname
+    parts = [p for p in parsed.path.split("/") if p]
+    if host == "youtu.be":
+        candidate = parts[0] if parts else None
+    elif parsed.path == "/watch":
+        candidate = (parse_qs(parsed.query).get("v") or [None])[0]
+    elif len(parts) >= 2 and parts[0] in ("shorts", "embed", "live"):
+        candidate = parts[1]
+    else:
+        candidate = None
+    return candidate if candidate and VIDEO_ID_RE.match(candidate) else None
+
+
+def classify_url(url: str):
+    """("youtube", video_id), ("tiktok", None) o None si no es un video soportado."""
+    if not url or len(url) > 2048:
+        return None
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    host = parsed.hostname.lower()
+    if host in YOUTUBE_HOSTS:
+        video_id = _youtube_id(parsed)
+        return ("youtube", video_id) if video_id else None
+    if host in TIKTOK_SHORT_HOSTS:
+        return ("tiktok", None) if parsed.path.strip("/") else None
+    if host in TIKTOK_HOSTS:
+        return ("tiktok", None) if re.search(r"/(video|v)/\d+", parsed.path) else None
+    return None
+
+
+def access_ok(provided: str | None, expected: str | None) -> bool:
+    if not provided or not expected:
+        return False
+    return hmac.compare_digest(provided, expected)
+
+
+def youtube_result(video_id, url, meta, chosen_lang, is_generated, segments) -> dict:
+    last = segments[-1] if segments else None
+    return {
+        "platform": "youtube",
+        "videoId": video_id,
+        "url": url,
+        "title": meta.get("title"),
+        "author": meta.get("author"),
+        "durationSeconds": round(last["start"] + last["duration"], 3) if last else None,
+        "language": chosen_lang,
+        "source": "auto" if is_generated else "manual",
+        "segments": segments,
+    }
+
+
+def _status(status, result=None, error=None, job_id=None, position=None) -> dict:
+    return {"jobId": job_id, "status": status, "position": position, "result": result, "error": error}
+
+
+def done_status(result: dict) -> dict:
+    return _status("done", result=result)
+
+
+def server_down_status() -> dict:
+    return _status("error", error=SERVER_DOWN_MESSAGE)
