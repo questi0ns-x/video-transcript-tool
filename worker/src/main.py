@@ -43,7 +43,8 @@ app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://questi0ns-x.github.io", "http://localhost:5173"],
+    allow_origins=["https://questi0ns-x.github.io"],
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
