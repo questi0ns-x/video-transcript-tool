@@ -8,6 +8,6 @@
     "enabled": true
   },
   "kv_namespaces": [
-    { "binding": "TRANSCRIPT_CACHE", "id": "REPLACE_WITH_NEW_KV_ID" }
+    { "binding": "TRANSCRIPT_CACHE", "id": "4032924860fc47ccb2290731b967dd0e" }
   ]
 }

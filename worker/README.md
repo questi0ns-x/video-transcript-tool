@@ -54,4 +54,4 @@ uv run pywrangler deploy
 ```
 
 Los orígenes CORS permitidos están en `src/main.py`
-(`https://questi0ns-x.github.io` y `http://localhost:5173`).
+(`https://questi0ns-x.github.io` y cualquier puerto de `localhost`).

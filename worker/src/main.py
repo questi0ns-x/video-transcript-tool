@@ -69,7 +69,7 @@ def kv_of(env):
     return getattr(env, "TRANSCRIPT_CACHE", None) if env is not None else None
 
 
-def require_access(request: Request, x_access_code: str | None = Header(default=None)):
+async def require_access(request: Request, x_access_code: str | None = Header(default=None)):
     if not access_ok(x_access_code, env_get(request.scope.get("env"), "ACCESS_CODE")):
         raise HTTPException(status_code=401, detail="Código de acceso incorrecto.")
 

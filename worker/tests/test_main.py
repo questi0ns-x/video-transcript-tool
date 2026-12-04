@@ -69,3 +69,19 @@ def test_create_job_tiktok_server_down_is_error_status(client, monkeypatch):
 
 def test_requires_access_code(client):
     assert client.get("/jobs/abc").status_code == 401
+
+
+def test_no_sync_handlers_or_dependencies():
+    """Pyodide (Cloudflare) no puede crear hilos y FastAPI ejecuta en un hilo
+    los endpoints y dependencias que no son async: deben ser todos async."""
+    import inspect
+
+    from fastapi.routing import APIRoute
+
+    sync = []
+    for route in main.app.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        calls = [route.endpoint] + [d.call for d in route.dependant.dependencies]
+        sync += [f"{route.path}:{c.__name__}" for c in calls if not inspect.iscoroutinefunction(c)]
+    assert sync == []
