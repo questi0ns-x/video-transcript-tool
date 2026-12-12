@@ -66,3 +66,7 @@ cd worker && uv run pytest        # lógica del Worker
   secreto de Actions `VITE_WORKER_URL` y Pages configurado con "GitHub
   Actions".
 - Worker y servidor: ver sus README.
+
+## API
+
+Para usarla desde otra herramienta: [docs/API.md](docs/API.md).

@@ -18,6 +18,8 @@ import os
 import requests
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+from urllib.parse import quote
 from pydantic import BaseModel
 from workers import asgi
 from youtube_transcript_api import YouTubeTranscriptApi
@@ -32,12 +34,14 @@ from youtube_transcript_api._errors import (
 from youtube_transcript_api.proxies import WebshareProxyConfig
 
 from logic import (
+    JOB_ID_RE,
     JOB_LOST_MESSAGE,
     SERVER_DOWN_MESSAGE,
     access_ok,
     classify_url,
     done_status,
     server_down_status,
+    with_markdown,
     youtube_result,
 )
 
@@ -45,8 +49,9 @@ app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://questi0ns-x.github.io"],
-    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
+    # Abierto: la API se usa desde otras webs/herramientas. La autenticacion
+    # va por cabecera (no cookies), asi que CORS no protege nada aqui.
+    allow_origins=["*"],
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
@@ -69,9 +74,33 @@ def kv_of(env):
     return getattr(env, "TRANSCRIPT_CACHE", None) if env is not None else None
 
 
-async def require_access(request: Request, x_access_code: str | None = Header(default=None)):
-    if not access_ok(x_access_code, env_get(request.scope.get("env"), "ACCESS_CODE")):
-        raise HTTPException(status_code=401, detail="Código de acceso incorrecto.")
+async def require_access(
+    request: Request,
+    x_access_code: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+):
+    """Web: cabecera X-Access-Code. API: Authorization: Bearer <API_KEY>."""
+    env = request.scope.get("env")
+    if access_ok(x_access_code, env_get(env, "ACCESS_CODE")):
+        return
+    if authorization and authorization.startswith("Bearer "):
+        if access_ok(authorization[len("Bearer "):].strip(), env_get(env, "API_KEY")):
+            return
+    raise HTTPException(status_code=401, detail="Código de acceso incorrecto.")
+
+
+def respond(status: dict, fmt: str | None):
+    """JSON con markdown/filename; con ?format=md, el .md directamente."""
+    status = with_markdown(status)
+    if fmt != "md":
+        return status
+    if status["status"] != "done":
+        return JSONResponse(status, status_code=202 if status["status"] in ("queued", "running") else 422)
+    return Response(
+        status["markdown"],
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(status['filename'])}"},
+    )
 
 
 # ---------- YouTube (subtitulos en el propio Worker) ----------
@@ -236,7 +265,7 @@ async def health():
 
 
 @app.post("/jobs", dependencies=[Depends(require_access)])
-async def create_job(req: JobRequest, request: Request):
+async def create_job(req: JobRequest, request: Request, format: str | None = Query(None)):
     env = request.scope.get("env")
     url = req.url.strip()
     kind = classify_url(url)
@@ -245,15 +274,17 @@ async def create_job(req: JobRequest, request: Request):
     platform, video_id = kind
     if platform == "youtube":
         try:
-            return done_status(await youtube_captions(env, video_id, url))
+            return respond(done_status(await youtube_captions(env, video_id, url)), format)
         except HTTPException as e:
             print(f"[jobs] captions failed ({e.status_code}), forwarding to server")
-    return await server_create_job(env, url)
+    return respond(await server_create_job(env, url), format)
 
 
 @app.get("/jobs/{job_id}", dependencies=[Depends(require_access)])
-async def get_job(job_id: str, request: Request):
+async def get_job(job_id: str, request: Request, format: str | None = Query(None)):
     env = request.scope.get("env")
+    if not JOB_ID_RE.match(job_id):
+        raise HTTPException(status_code=400, detail="Identificador de trabajo no válido.")
     # Un servidor inalcanzable aqui es casi siempre temporal (reinicio,
     # cambio de URL del tunel): 503 para que la web reintente en vez de dar
     # por perdido un trabajo que puede seguir en marcha.
@@ -269,7 +300,7 @@ async def get_job(job_id: str, request: Request):
         raise HTTPException(status_code=404, detail=JOB_LOST_MESSAGE)
     if resp.status_code != 200:
         raise unavailable
-    return resp.json()
+    return respond(resp.json(), format)
 
 
 @app.post("/register")

@@ -12,7 +12,10 @@ Worker de Cloudflare (Python, FastAPI sobre `workers-py`) para
 - `GET /transcript?video_id=...` — subtítulos de YouTube.
 - `GET /health`.
 
-Todo salvo `/health` y `/register` exige la cabecera `X-Access-Code`.
+Todo salvo `/health` y `/register` exige la cabecera `X-Access-Code` (web) o
+`Authorization: Bearer <API_KEY>` (API, ver [docs/API.md](../docs/API.md)).
+Los trabajos terminados incluyen `markdown` y `filename`; `?format=md` devuelve
+solo el `.md`.
 La lógica pura está en `src/logic.py` (con tests en `tests/`).
 
 ## Secretos y variables
@@ -21,6 +24,7 @@ La lógica pura está en `src/logic.py` (con tests en `tests/`).
 |---|---|
 | `ACCESS_CODE` | Código que escriben los socios en la web |
 | `SERVER_SECRET` | Secreto compartido con el servidor |
+| `API_KEY` | Clave para usar la API desde otras herramientas |
 | `SERVER_URL` | Solo en local: URL fija del servidor (en producción va en KV) |
 | `WEBSHARE_USERNAME` / `WEBSHARE_PASSWORD` | Opcional: proxy para que YouTube bloquee menos los subtítulos |
 
@@ -53,5 +57,4 @@ export CLOUDFLARE_API_TOKEN=...   # permiso "Workers Scripts: Edit" + "Workers K
 uv run pywrangler deploy
 ```
 
-Los orígenes CORS permitidos están en `src/main.py`
-(`https://questi0ns-x.github.io` y cualquier puerto de `localhost`).
+CORS está abierto a cualquier origen (la autenticación va por cabecera).
