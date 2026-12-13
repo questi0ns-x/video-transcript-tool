@@ -15,8 +15,8 @@ abra la página: mejor desde el servidor de tu herramienta.
 ## Cómo funciona: enviar y recoger
 
 Un vídeo con subtítulos (YouTube) suele salir al instante. Uno sin subtítulos
-o un TikTok pasa por Whisper en el servidor y tarda minutos (aprox. 2,8× lo
-que dura el vídeo, uno detrás de otro). Por eso son dos pasos:
+o un TikTok pasa por Whisper en el servidor y tarda minutos (Whisper va unas 2,8
+veces más rápido que el vídeo: uno de 12 min tarda unos 4,5 min; uno detrás de otro). Por eso son dos pasos:
 
 1. `POST /jobs` con la URL. Responde con el resultado (`status: "done"`) o con
    un `jobId` en cola (`status: "queued"`).
