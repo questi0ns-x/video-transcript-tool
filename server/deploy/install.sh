@@ -67,7 +67,7 @@ BIN="$APP/bin"
 mkdir -p "$BIN"
 gh_asset() { curl -fsSL "https://api.github.com/repos/$1/releases/latest" | grep -oE "https://[^\"]+$2\"" | tr -d '"' | head -1; }
 [ -x "$BIN/wgcf" ] || { curl -fsSL -o "$BIN/wgcf" "$(gh_asset ViRb3/wgcf 'linux_amd64')"; chmod 755 "$BIN/wgcf"; }
-[ -x "$BIN/wireproxy" ] || { curl -fsSL "$(gh_asset pufferffish/wireproxy 'wireproxy_linux_amd64\.tar\.gz')" | tar -xz -C "$BIN" wireproxy; chmod 755 "$BIN/wireproxy"; }
+[ -x "$BIN/wireproxy" ] || { curl -fsSL "$(gh_asset pufferffish/wireproxy 'wireproxy_linux_amd64\.tar\.gz')" | tar -xz --no-same-owner -C "$BIN" wireproxy; chmod 755 "$BIN/wireproxy"; }
 WARP=/etc/vtt-warp
 install -d -m 700 -o vtt -g vtt "$WARP"
 if [ ! -f "$WARP/wgcf-profile.conf" ]; then
