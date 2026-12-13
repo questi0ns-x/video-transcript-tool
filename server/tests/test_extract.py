@@ -1,9 +1,12 @@
+import io
+import logging
 import os
 
 import pytest
 import yt_dlp
+from yt_dlp.networking.common import Response
+from yt_dlp.networking.exceptions import HTTPError, TransportError
 
-from app import extract as extract_mod
 from app.config import Settings
 from app.extract import ExtractError, extract
 
@@ -17,11 +20,14 @@ def settings(**kw):
 class FakeYDL:
     """Factory compatible con yt_dlp.YoutubeDL(opts) usado como context manager."""
 
-    def __init__(self, info=None, error=None):
+    def __init__(self, info=None, error=None, vtt=None):
         self.info = info
         self.error = error
         self.downloaded = False
         self.opts = []
+        # Respuestas de urlopen en orden: str = cuerpo, int = HTTPError, Exception = se lanza.
+        self.vtt = list(vtt or [])
+        self.urlopen_calls = []  # (opts de la sesion, url)
 
     def __call__(self, opts):
         self.opts.append(opts)
@@ -50,6 +56,15 @@ class _Session:
             info["requested_downloads"] = [{"filepath": path}]
         return info
 
+    def urlopen(self, url):
+        self.fake.urlopen_calls.append((self.opts, url))
+        item = self.fake.vtt.pop(0)
+        if isinstance(item, int):
+            raise HTTPError(Response(io.BytesIO(b""), url, {}, status=item))
+        if isinstance(item, Exception):
+            raise item
+        return io.BytesIO(item.encode("utf-8"))
+
 
 def fake_transcriber(path):
     assert os.path.exists(path)
@@ -70,12 +85,18 @@ def yt_info(**kw):
     return base
 
 
-class FakeResp:
-    def __init__(self, text):
-        self.text = text
+SUB_URL = "https://www.youtube.com/api/timedtext?v=aaaaaaaaaaa&signature=SECRETSIG"
+WITH_SUBS = {"subtitles": {"es": [{"ext": "vtt", "url": SUB_URL}]}}
 
-    def raise_for_status(self):
-        pass
+
+class Sleeps(list):
+    def __call__(self, seconds):
+        self.append(seconds)
+
+
+def run(ydl, **kw):
+    return extract("https://youtu.be/aaaaaaaaaaa", settings(**kw), ydl_factory=ydl,
+                   transcriber=fake_transcriber, sleep=Sleeps())
 
 
 def test_too_long_rejected_before_download():
@@ -85,10 +106,9 @@ def test_too_long_rejected_before_download():
     assert ydl.downloaded is False
 
 
-def test_uses_subtitles_when_present(monkeypatch):
-    monkeypatch.setattr(extract_mod.requests, "get", lambda url, timeout: FakeResp(VTT))
-    ydl = FakeYDL(info=yt_info(subtitles={"es": [{"ext": "vtt", "url": "u"}]}))
-    result = extract("https://youtu.be/aaaaaaaaaaa", settings(), ydl_factory=ydl, transcriber=fake_transcriber)
+def test_uses_subtitles_when_present():
+    ydl = FakeYDL(info=yt_info(**WITH_SUBS), vtt=[VTT])
+    result = run(ydl)
     assert ydl.downloaded is False
     assert result == {
         "platform": "youtube",
@@ -103,27 +123,82 @@ def test_uses_subtitles_when_present(monkeypatch):
     }
 
 
-def test_subtitle_download_failure_falls_back_to_whisper(monkeypatch):
-    def blocked(url, timeout):
-        raise extract_mod.requests.HTTPError("429 Too Many Requests")
+def test_subtitles_downloaded_with_the_ytdlp_session(tmp_path):
+    cookies = tmp_path / "c.txt"
+    cookies.write_text("#")
+    ydl = FakeYDL(info=yt_info(**WITH_SUBS), vtt=[VTT])
+    run(ydl, cookies_file=str(cookies))
+    (session_opts, url), = ydl.urlopen_calls
+    assert url == SUB_URL
+    assert session_opts["cookiefile"] == str(cookies)
 
-    monkeypatch.setattr(extract_mod.requests, "get", blocked)
-    ydl = FakeYDL(info=yt_info(subtitles={"es": [{"ext": "vtt", "url": "u"}]}))
-    result = extract("https://youtu.be/aaaaaaaaaaa", settings(), ydl_factory=ydl, transcriber=fake_transcriber)
+
+def test_subtitle_429_then_200_uses_subtitles():
+    sleeps = Sleeps()
+    ydl = FakeYDL(info=yt_info(**WITH_SUBS), vtt=[429, VTT])
+    result = extract("https://youtu.be/aaaaaaaaaaa", settings(), ydl_factory=ydl,
+                     transcriber=fake_transcriber, sleep=sleeps)
+    assert result["source"] == "manual"
+    assert "whisperReason" not in result
+    assert ydl.downloaded is False
+    assert sleeps == [5]
+
+
+def test_subtitle_download_always_failing_falls_back_to_whisper(caplog):
+    sleeps = Sleeps()
+    ydl = FakeYDL(info=yt_info(**WITH_SUBS), vtt=[429, 503, 429])
+    with caplog.at_level(logging.INFO, logger="vtt.extract"):
+        result = extract("https://youtu.be/aaaaaaaaaaa", settings(), ydl_factory=ydl,
+                         transcriber=fake_transcriber, sleep=sleeps)
     assert result["source"] == "whisper"
+    assert result["whisperReason"] == "subtitle_download_failed:429"
     assert ydl.downloaded is True
+    assert sleeps == [5, 15]
+    assert "status=429" in caplog.text and "host=www.youtube.com" in caplog.text
+    assert "whisper fallback" in caplog.text
+    assert "SECRETSIG" not in caplog.text and "timedtext" not in caplog.text
 
 
-def test_empty_subtitles_fall_back_to_whisper(monkeypatch):
-    monkeypatch.setattr(extract_mod.requests, "get", lambda url, timeout: FakeResp("WEBVTT\n\n"))
-    ydl = FakeYDL(info=yt_info(subtitles={"es": [{"ext": "vtt", "url": "u"}]}))
-    result = extract("https://youtu.be/aaaaaaaaaaa", settings(), ydl_factory=ydl, transcriber=fake_transcriber)
+def test_subtitle_404_is_not_retried():
+    sleeps = Sleeps()
+    ydl = FakeYDL(info=yt_info(**WITH_SUBS), vtt=[404])
+    result = extract("https://youtu.be/aaaaaaaaaaa", settings(), ydl_factory=ydl,
+                     transcriber=fake_transcriber, sleep=sleeps)
+    assert result["whisperReason"] == "subtitle_download_failed:404"
+    assert sleeps == []
+
+
+def test_subtitle_network_error_retried_then_whisper():
+    ydl = FakeYDL(info=yt_info(**WITH_SUBS), vtt=[TransportError("timed out")] * 3)
+    result = run(ydl)
+    assert result["whisperReason"] == "subtitle_download_failed:TransportError"
+
+
+def test_no_track_uses_whisper_and_logs_keys(caplog):
+    info = yt_info(subtitles={"live_chat": [{"ext": "json", "url": "x"}]},
+                   automatic_captions={"fr": [{"ext": "vtt", "url": "x"}]})
+    ydl = FakeYDL(info=info)
+    with caplog.at_level(logging.INFO, logger="vtt.extract"):
+        result = run(ydl)
     assert result["source"] == "whisper"
+    assert result["whisperReason"] == "no_subtitles"
+    assert ydl.urlopen_calls == []
+    assert "subtitles=['live_chat']" in caplog.text
+    assert "automatic_captions=['fr']" in caplog.text
+
+
+def test_empty_vtt_falls_back_to_whisper(caplog):
+    ydl = FakeYDL(info=yt_info(**WITH_SUBS), vtt=["WEBVTT\n\n"])
+    with caplog.at_level(logging.INFO, logger="vtt.extract"):
+        result = run(ydl)
+    assert result["source"] == "whisper"
+    assert result["whisperReason"] == "empty_vtt"
+    assert "empty vtt" in caplog.text
 
 
 def test_falls_back_to_whisper_and_cleans_audio():
     ydl = FakeYDL(info=yt_info())
-    result = extract("https://youtu.be/aaaaaaaaaaa", settings(), ydl_factory=ydl, transcriber=fake_transcriber)
+    result = run(ydl)
     assert ydl.downloaded is True
     assert result["source"] == "whisper"
     assert result["language"] == "es"

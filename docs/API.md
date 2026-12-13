@@ -154,6 +154,7 @@ Uno en cola:
 | `filename` | `<Título> - YouTube.md` o `<Título> - TikTok.md`, sin caracteres prohibidos y como mucho 120 de título |
 | `markdown` | El `.md` completo, igual que en el zip de la web |
 | `result.source` | `manual` (subtítulos del creador), `auto` (automáticos) o `whisper` (voz a texto) |
+| `result.whisperReason` | Solo cuando `source` es `whisper`: por qué no se usaron subtítulos. `no_subtitles` (el vídeo no tiene pista utilizable; lo normal en TikTok), `subtitle_download_failed:<código>` (había subtítulos pero no se pudieron bajar tras 2 reintentos; `<código>` es el HTTP, p. ej. `429`, o el tipo de error de red) o `empty_vtt` (se bajaron pero venían vacíos). Campo opcional: no existe en los demás casos ni en los resultados que salen directamente del Worker |
 | `result.language` | Idioma de la transcripción (`es`, `en`…) |
 | `result.durationSeconds` | Duración en segundos; puede ser `null` |
 | `result.segments` | Frases con `start` y `duration` en segundos |

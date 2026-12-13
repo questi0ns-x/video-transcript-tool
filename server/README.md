@@ -29,6 +29,11 @@ borra al terminar.
 | `COOKIES_FILE` | — | Cookies de YouTube (solo si hace falta, ver abajo) |
 | `TUNNEL_METRICS_URL` | `http://127.0.0.1:20241` | Métricas de `cloudflared` |
 
+> **Más rápido, algo menos preciso:** con `WHISPER_MODEL=base` y más
+> `WHISPER_THREADS` (p. ej. tantos como núcleos libres) Whisper tarda bastante
+> menos, a cambio de cometer algún error más en la transcripción. El valor
+> por defecto sigue siendo `small`.
+
 ## Arrancar
 
 ```bash
@@ -47,6 +52,23 @@ gratuito (`*.trycloudflare.com`) cuya URL cambia al reiniciarse.
 se la manda al Worker (`POST /register`) cada vez que cambia (y cada ~10
 min por si acaso). En el VPS todo esto lo montan los servicios de
 `deploy/` (ver `deploy/install.sh`).
+
+## Por qué un vídeo con subtítulos acabó en Whisper
+
+Los subtítulos se bajan con la misma sesión de yt-dlp (mismas cookies y
+cabeceras). Si YouTube responde 429 o 5xx, o falla la red, se reintenta 2
+veces (esperando 5 s y 15 s) antes de pasar a Whisper. El motivo queda en
+`result.whisperReason` y en el registro (`journalctl -u vtt-server`), con
+líneas que empiezan por `subtitles:` y una final `whisper fallback for <id>:
+reason=...`:
+
+- `subtitles: no track for <id>; subtitles=[...] automatic_captions=[...]`
+  → yt-dlp no trajo ninguna pista utilizable.
+- `subtitles: download failed for <id> (... host=... status=429 attempt 1/3)`
+  → YouTube rechazó la descarga del .vtt.
+- `subtitles: empty vtt for <id> (...)` → el .vtt llegó vacío.
+
+Nunca se registra la URL firmada, solo el host.
 
 ## Si YouTube empieza a bloquear ("confirm you're not a bot")
 

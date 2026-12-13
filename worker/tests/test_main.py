@@ -114,6 +114,13 @@ def test_done_job_includes_markdown_and_filename(client, monkeypatch):
     assert "[00:00] hola" in body["markdown"]
 
 
+def test_whisper_reason_passes_through(client, monkeypatch):
+    done = {**DONE, "result": {**DONE["result"], "whisperReason": "subtitle_download_failed:429"}}
+    monkeypatch.setattr(main.requests, "get", lambda *a, **k: Resp(200, done))
+    body = client.get(f"/jobs/{JID}", headers=H).json()
+    assert body["result"]["whisperReason"] == "subtitle_download_failed:429"
+
+
 def test_format_md_returns_markdown_text(client, monkeypatch):
     monkeypatch.setattr(main.requests, "get", lambda *a, **k: Resp(200, DONE))
     r = client.get(f"/jobs/{JID}?format=md", headers=H)
