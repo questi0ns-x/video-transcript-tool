@@ -1,7 +1,8 @@
 [Unit]
 Description=video-transcript-tool: servidor de transcripcion
-After=network-online.target
-Wants=network-online.target
+After=network-online.target vtt-warp.service
+# Wants (no Requires): si WARP cae, el servidor sigue y yt-dlp pasa a acceso directo.
+Wants=network-online.target vtt-warp.service
 
 [Service]
 User=vtt

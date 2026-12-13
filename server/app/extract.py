@@ -61,11 +61,20 @@ def _friendly(err: Exception) -> ExtractError:
     return ExtractError("No se pudo obtener el vídeo (¿existe y es público?).")
 
 
-def _base_opts(settings: Settings) -> dict:
+def _base_opts(settings: Settings, proxy: str | None = None) -> dict:
     opts = {"quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True}
     if settings.cookies_file:
         opts["cookiefile"] = settings.cookies_file
+    if proxy:
+        opts["proxy"] = proxy
     return opts
+
+
+def _routes(settings: Settings) -> list:
+    """Rutas de red en orden: primero el proxy (si hay), y como guarda el acceso directo."""
+    if settings.ytdlp_proxy:
+        return [("proxy", settings.ytdlp_proxy), ("direct", None)]
+    return [("direct", None)]
 
 
 def _keys(d) -> list:
@@ -79,7 +88,7 @@ def _retryable(err: RequestError) -> bool:
     return True  # error de red / timeout
 
 
-def _fetch_subtitles(ydl, info, sleep):
+def _fetch_subtitles(ydl, info, sleep, route="direct"):
     """Devuelve (lang, source, segments, whisper_reason). Usa la sesion de yt-dlp (cookies y cabeceras)."""
     vid = info.get("id")
     track = pick_track(info)
@@ -100,8 +109,8 @@ def _fetch_subtitles(ydl, info, sleep):
         except RequestError as e:
             status = e.status if isinstance(e, HTTPError) else type(e).__name__
             log.warning(
-                "subtitles: download failed for %s (lang=%s source=%s host=%s status=%s attempt %d/%d)",
-                vid, lang, source, host, status, attempt, attempts,
+                "subtitles: download failed for %s (lang=%s source=%s host=%s status=%s attempt %d/%d route=%s)",
+                vid, lang, source, host, status, attempt, attempts, route,
             )
             if attempt == attempts or not _retryable(e):
                 return lang, source, [], f"subtitle_download_failed:{status}"
@@ -114,23 +123,40 @@ def _fetch_subtitles(ydl, info, sleep):
     return lang, source, segments, None
 
 
+def _validate(info: dict, settings: Settings):
+    platform = PLATFORMS.get(info.get("extractor_key"))
+    if platform is None:
+        raise ExtractError("Solo se admiten vídeos de YouTube y TikTok.")
+    if info.get("is_live"):
+        raise ExtractError("No se pueden transcribir directos en curso.")
+    duration = info.get("duration")
+    if duration and duration > settings.max_duration_min * 60:
+        raise ExtractError(f"El vídeo dura más de {settings.max_duration_min} min (límite del servidor).")
+    return platform, duration
+
+
 def extract(url: str, settings: Settings, ydl_factory=yt_dlp.YoutubeDL, transcriber=None, sleep=time.sleep) -> dict:
-    try:
-        with ydl_factory(_base_opts(settings)) as ydl:
-            info = ydl.extract_info(url, download=False)
-            platform = PLATFORMS.get(info.get("extractor_key"))
-            if platform is None:
-                raise ExtractError("Solo se admiten vídeos de YouTube y TikTok.")
-            if info.get("is_live"):
-                raise ExtractError("No se pueden transcribir directos en curso.")
-            duration = info.get("duration")
-            if duration and duration > settings.max_duration_min * 60:
-                raise ExtractError(
-                    f"El vídeo dura más de {settings.max_duration_min} min (límite del servidor)."
-                )
-            lang, source, segments, whisper_reason = _fetch_subtitles(ydl, info, sleep)
-    except yt_dlp.utils.DownloadError as e:
-        raise _friendly(e) from e
+    routes = _routes(settings)
+    found = None  # (info, platform, duration, lang, source, segments, whisper_reason)
+    for i, (route, proxy) in enumerate(routes):
+        last = i == len(routes) - 1
+        try:
+            with ydl_factory(_base_opts(settings, proxy)) as ydl:
+                info = ydl.extract_info(url, download=False)
+                platform, duration = _validate(info, settings)
+                found = (info, platform, duration, *_fetch_subtitles(ydl, info, sleep, route))
+        except yt_dlp.utils.DownloadError as e:
+            if found is None and last:
+                raise _friendly(e) from e
+            log.warning("extract: route=%s failed (%s)%s", route, type(e).__name__,
+                        "" if last else "; retrying with route=direct")
+            continue
+        reason = found[-1]
+        if found[5] or not (reason or "").startswith("subtitle_download_failed") or last:
+            break
+        log.warning("subtitles: route=%s failed for %s (%s); retrying with route=direct", route, info.get("id"), reason)
+
+    info, platform, duration, lang, source, segments, whisper_reason = found
 
     if not segments:
         log.warning("whisper fallback for %s: reason=%s", info.get("id"), whisper_reason)
@@ -160,15 +186,20 @@ def extract(url: str, settings: Settings, ydl_factory=yt_dlp.YoutubeDL, transcri
 def _transcribe_audio(url, settings, ydl_factory, transcriber):
     transcriber = transcriber or whisper_transcriber(settings)
     with tempfile.TemporaryDirectory(prefix="vtt-") as tmp:
-        opts = _base_opts(settings) | {
-            "format": "bestaudio/best",
-            "outtmpl": os.path.join(tmp, "audio.%(ext)s"),
-        }
-        try:
-            with ydl_factory(opts) as ydl:
-                info = ydl.extract_info(url, download=True)
-        except yt_dlp.utils.DownloadError as e:
-            raise _friendly(e) from e
+        routes = _routes(settings)
+        for i, (route, proxy) in enumerate(routes):
+            opts = _base_opts(settings, proxy) | {
+                "format": "bestaudio/best",
+                "outtmpl": os.path.join(tmp, "audio.%(ext)s"),
+            }
+            try:
+                with ydl_factory(opts) as ydl:
+                    info = ydl.extract_info(url, download=True)
+                break
+            except yt_dlp.utils.DownloadError as e:
+                if i == len(routes) - 1:
+                    raise _friendly(e) from e
+                log.warning("audio: route=%s failed (%s); retrying with route=direct", route, type(e).__name__)
         downloads = info.get("requested_downloads") or []
         path = downloads[0].get("filepath") if downloads else None
         if not path:

@@ -60,6 +60,24 @@ fi
 chown root:vtt "$ENV_FILE"
 chmod 640 "$ENV_FILE"
 
+echo "== proxy WARP (wireproxy, solo en 127.0.0.1:40000)"
+# YouTube limita por IP la descarga de subtitulos; yt-dlp sale por Cloudflare WARP y,
+# si falla, el servidor reintenta por acceso directo (ver README).
+BIN="$APP/bin"
+mkdir -p "$BIN"
+gh_asset() { curl -fsSL "https://api.github.com/repos/$1/releases/latest" | grep -oE "https://[^\"]+$2\"" | tr -d '"' | head -1; }
+[ -x "$BIN/wgcf" ] || { curl -fsSL -o "$BIN/wgcf" "$(gh_asset ViRb3/wgcf 'linux_amd64')"; chmod 755 "$BIN/wgcf"; }
+[ -x "$BIN/wireproxy" ] || { curl -fsSL "$(gh_asset pufferffish/wireproxy 'wireproxy_linux_amd64\.tar\.gz')" | tar -xz -C "$BIN" wireproxy; chmod 755 "$BIN/wireproxy"; }
+WARP=/etc/vtt-warp
+install -d -m 700 -o vtt -g vtt "$WARP"
+if [ ! -f "$WARP/wgcf-profile.conf" ]; then
+  (cd "$WARP" && "$BIN/wgcf" register --accept-tos >/dev/null && "$BIN/wgcf" generate >/dev/null)
+fi
+printf 'WGConfig = %s/wgcf-profile.conf\n\n[Socks5]\nBindAddress = 127.0.0.1:40000\n' "$WARP" > "$WARP/wireproxy.conf"
+chown -R vtt:vtt "$WARP"
+chmod 600 "$WARP"/*
+grep -q '^YTDLP_PROXY=' "$ENV_FILE" || echo 'YTDLP_PROXY=socks5://127.0.0.1:40000' >> "$ENV_FILE"
+
 echo "== dependencias Python"
 cd "$APP/server"
 env UV_CACHE_DIR=/root/.cache/uv UV_PYTHON_INSTALL_DIR=/opt/vtt-python /usr/local/bin/uv sync --no-dev --quiet
@@ -67,8 +85,8 @@ env UV_CACHE_DIR=/root/.cache/uv UV_PYTHON_INSTALL_DIR=/opt/vtt-python /usr/loca
 echo "== servicios"
 cp "$APP"/server/deploy/vtt-*.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now vtt-server vtt-tunnel vtt-register
-systemctl restart vtt-server vtt-tunnel vtt-register
+systemctl enable --now vtt-warp vtt-server vtt-tunnel vtt-register
+systemctl restart vtt-warp vtt-server vtt-tunnel vtt-register
 
 echo "== listo"
-systemctl --no-pager --lines=0 status vtt-server vtt-tunnel vtt-register | grep -E "^(●|     Active)"
+systemctl --no-pager --lines=0 status vtt-warp vtt-server vtt-tunnel vtt-register | grep -E "^(●|     Active)"

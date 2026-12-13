@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Pide una cuenta nueva de Cloudflare WARP (puede dar otra IP de salida) y reinicia el proxy.
+# Usar si YouTube bloquea tambien la IP de WARP (lineas "route=proxy ... status=429").
+# Uso (root): bash /opt/video-transcript-tool/server/deploy/vtt-warp-rotate
+set -euo pipefail
+B=/opt/video-transcript-tool/bin
+W=/etc/vtt-warp
+PROXY=socks5h://127.0.0.1:40000
+cd "$W"
+ip() { curl -s --max-time 15 -x "$PROXY" https://api.ipify.org || echo "?"; }
+old=$(ip)
+bak=$(mktemp -d)
+cp -p wgcf-account.toml wgcf-profile.conf "$bak"/
+restore() { cp -p "$bak"/* "$W"/; systemctl restart vtt-warp; echo "Fallo: se restaura la cuenta anterior." >&2; }
+trap restore ERR
+rm -f wgcf-account.toml wgcf-profile.conf
+"$B/wgcf" register --accept-tos >/dev/null
+"$B/wgcf" generate >/dev/null
+chown vtt:vtt wgcf-account.toml wgcf-profile.conf
+chmod 600 wgcf-account.toml wgcf-profile.conf
+systemctl restart vtt-warp
+sleep 4
+new=$(ip)
+[ "$new" != "?" ] || false
+trap - ERR
+rm -rf "$bak"
+echo "IP de WARP: $old -> $new"
+[ "$old" != "$new" ] || echo "Aviso: misma IP de salida; WARP comparte IPs, prueba de nuevo mas tarde."

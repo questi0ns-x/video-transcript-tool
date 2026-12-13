@@ -27,6 +27,7 @@ borra al terminar.
 | `MAX_DURATION_MIN` | `90` | Vídeos más largos se rechazan |
 | `JOB_TTL_MIN` | `60` | Minutos que se guarda un resultado |
 | `COOKIES_FILE` | — | Cookies de YouTube (solo si hace falta, ver abajo) |
+| `YTDLP_PROXY` | — | Proxy local para yt-dlp, p. ej. `socks5://127.0.0.1:40000` (WARP, ver abajo). Solo se aceptan `127.0.0.1`/`localhost` |
 | `TUNNEL_METRICS_URL` | `http://127.0.0.1:20241` | Métricas de `cloudflared` |
 
 > **Más rápido, algo menos preciso:** con `WHISPER_MODEL=base` y más
@@ -67,6 +68,7 @@ reason=...`:
 - `subtitles: download failed for <id> (... host=... status=429 attempt 1/3)`
   → YouTube rechazó la descarga del .vtt.
 - `subtitles: empty vtt for <id> (...)` → el .vtt llegó vacío.
+- `route=proxy` / `route=direct` → por qué salida se intentó (ver la sección de WARP).
 
 Nunca se registra la URL firmada, solo el host.
 
@@ -82,3 +84,41 @@ Hoy funciona sin nada más. Si empieza a fallar:
 3. `systemctl restart vtt-server`.
 
 Las cookies caducan; si vuelve el error, repite el proceso.
+
+## Proxy WARP: cuando YouTube limita la IP del VPS
+
+YouTube limita por IP la descarga de subtítulos (HTTP 429 para todos los
+vídeos tras una ráfaga de peticiones), y las cookies no lo arreglan. Por eso
+yt-dlp sale por **Cloudflare WARP** (gratis), con un proxy local:
+
+- `vtt-warp.service` ejecuta `wireproxy` como `vtt`, escuchando **solo** en
+  `127.0.0.1:40000`. La cuenta WARP está en `/etc/vtt-warp/` (700, dueño `vtt`).
+- `/etc/vtt.env` tiene `YTDLP_PROXY=socks5://127.0.0.1:40000`. Sin esa
+  variable, todo funciona como antes, por acceso directo.
+- `install.sh` lo deja montado (binarios en `/opt/video-transcript-tool/bin`).
+
+**Guardas:**
+
+1. Solo se admiten proxies locales: las cookies viajan por el proxy, así que
+   un `YTDLP_PROXY` que apunte fuera del VPS se ignora (aviso en el registro).
+2. Si por el proxy fallan los subtítulos (429, 5xx, red), la lectura del
+   vídeo o la descarga del audio, se reintenta una vez **por acceso
+   directo** antes de pasar a Whisper. Si WARP cae, el servidor sigue
+   funcionando (`Wants=`, no `Requires=`).
+3. El registro indica la salida usada: `route=proxy` o `route=direct`.
+   Nunca se registra la dirección del proxy.
+
+**Comprobar:**
+
+```bash
+systemctl status vtt-warp
+curl -x socks5h://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace | grep warp=   # warp=on
+journalctl -u vtt-server | grep -E "route=(proxy|direct)"
+```
+
+**Si YouTube bloquea también la IP de WARP** (muchas líneas
+`route=proxy ... status=429`): `bash /opt/video-transcript-tool/server/deploy/vtt-warp-rotate`
+pide una cuenta WARP nueva y reinicia el proxy (si falla, restaura la
+anterior). WARP comparte IPs, así que a veces sale la misma; basta repetir
+más tarde. Para desactivar el proxy: quita `YTDLP_PROXY` de `/etc/vtt.env` y
+`systemctl restart vtt-server`.

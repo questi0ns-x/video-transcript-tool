@@ -1,0 +1,19 @@
+[Unit]
+Description=video-transcript-tool: proxy local Cloudflare WARP (wireproxy) para yt-dlp
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=vtt
+# Solo escucha en 127.0.0.1:40000 (ver /etc/vtt-warp/wireproxy.conf).
+ExecStart=/opt/video-transcript-tool/bin/wireproxy -c /etc/vtt-warp/wireproxy.conf
+Restart=always
+RestartSec=5
+MemoryMax=128M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

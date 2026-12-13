@@ -20,9 +20,12 @@ def settings(**kw):
 class FakeYDL:
     """Factory compatible con yt_dlp.YoutubeDL(opts) usado como context manager."""
 
-    def __init__(self, info=None, error=None, vtt=None):
+    def __init__(self, info=None, error=None, vtt=None, error_if_proxy=None, download_error_if_proxy=None):
         self.info = info
         self.error = error
+        # Errores que solo se producen cuando la sesion usa proxy (proxy caido o IP de WARP bloqueada).
+        self.error_if_proxy = error_if_proxy
+        self.download_error_if_proxy = download_error_if_proxy
         self.downloaded = False
         self.opts = []
         # Respuestas de urlopen en orden: str = cuerpo, int = HTTPError, Exception = se lanza.
@@ -47,6 +50,10 @@ class _Session:
     def extract_info(self, url, download=False):
         if self.fake.error:
             raise self.fake.error
+        if "proxy" in self.opts and self.fake.error_if_proxy:
+            raise self.fake.error_if_proxy
+        if download and "proxy" in self.opts and self.fake.download_error_if_proxy:
+            raise self.fake.download_error_if_proxy
         info = dict(self.fake.info)
         if download:
             self.fake.downloaded = True
@@ -251,3 +258,97 @@ def test_settings_requires_secret(monkeypatch):
     monkeypatch.delenv("SERVER_SECRET", raising=False)
     with pytest.raises(RuntimeError):
         Settings.from_env()
+
+
+# --- Proxy (YTDLP_PROXY) y paso a acceso directo -------------------------------------------
+
+PROXY = "socks5://127.0.0.1:40000"
+
+
+def test_settings_reads_local_proxy(monkeypatch):
+    monkeypatch.setenv("SERVER_SECRET", "abc")
+    monkeypatch.setenv("YTDLP_PROXY", PROXY)
+    assert Settings.from_env().ytdlp_proxy == PROXY
+    monkeypatch.setenv("YTDLP_PROXY", "socks5h://localhost:40000")
+    assert Settings.from_env().ytdlp_proxy == "socks5h://localhost:40000"
+
+
+@pytest.mark.parametrize("value", ["socks5://203.0.113.7:1080", "http://proxy.example.com:8080", "basura", ""])
+def test_settings_ignores_non_local_proxy(monkeypatch, value):
+    monkeypatch.setenv("SERVER_SECRET", "abc")
+    monkeypatch.setenv("YTDLP_PROXY", value)
+    assert Settings.from_env().ytdlp_proxy is None
+
+
+def test_no_proxy_by_default():
+    ydl = FakeYDL(info=yt_info(**WITH_SUBS), vtt=[VTT])
+    run(ydl)
+    assert all("proxy" not in o for o in ydl.opts)
+
+
+def test_proxy_used_for_extraction_and_subtitles():
+    ydl = FakeYDL(info=yt_info(**WITH_SUBS), vtt=[VTT])
+    result = run(ydl, ytdlp_proxy=PROXY)
+    assert result["source"] == "manual"
+    assert ydl.opts[0]["proxy"] == PROXY
+    (session_opts, _), = ydl.urlopen_calls
+    assert session_opts["proxy"] == PROXY
+
+
+def test_subtitles_blocked_on_proxy_fall_back_to_direct(caplog):
+    caplog.set_level(logging.WARNING, logger="vtt.extract")
+    sleeps = Sleeps()
+    ydl = FakeYDL(info=yt_info(**WITH_SUBS), vtt=[429, 429, 429, VTT])
+    result = extract("https://youtu.be/aaaaaaaaaaa", settings(ytdlp_proxy=PROXY), ydl_factory=ydl,
+                     transcriber=fake_transcriber, sleep=sleeps)
+    assert result["source"] == "manual" and "whisperReason" not in result
+    assert ydl.downloaded is False
+    assert ["proxy" in o for o, _ in ydl.urlopen_calls] == [True, True, True, False]
+    assert sleeps == [5, 15]
+    assert "route=proxy" in caplog.text and "route=direct" in caplog.text
+    assert PROXY not in caplog.text
+
+
+def test_both_routes_blocked_go_to_whisper_with_reason():
+    sleeps = Sleeps()
+    ydl = FakeYDL(info=yt_info(**WITH_SUBS), vtt=[429] * 6)
+    result = extract("https://youtu.be/aaaaaaaaaaa", settings(ytdlp_proxy=PROXY), ydl_factory=ydl,
+                     transcriber=fake_transcriber, sleep=sleeps)
+    assert result["source"] == "whisper"
+    assert result["whisperReason"] == "subtitle_download_failed:429"
+    assert sleeps == [5, 15, 5, 15]
+
+
+def test_proxy_down_extraction_retries_direct():
+    err = yt_dlp.utils.DownloadError("ERROR: Unable to connect to proxy")
+    ydl = FakeYDL(info=yt_info(**WITH_SUBS), vtt=[VTT], error_if_proxy=err)
+    result = run(ydl, ytdlp_proxy=PROXY)
+    assert result["source"] == "manual"
+    assert ["proxy" in o for o in ydl.opts] == [True, False]
+    (session_opts, _), = ydl.urlopen_calls
+    assert "proxy" not in session_opts
+
+
+def test_audio_download_failing_on_proxy_retries_direct():
+    err = yt_dlp.utils.DownloadError("ERROR: HTTP Error 403: Forbidden")
+    ydl = FakeYDL(info=yt_info(), download_error_if_proxy=err)
+    result = run(ydl, ytdlp_proxy=PROXY)
+    assert result["source"] == "whisper"
+    assert ydl.downloaded is True
+    downloads = [o for o in ydl.opts if "outtmpl" in o]
+    assert ["proxy" in o for o in downloads] == [True, False]
+
+
+def test_errors_on_both_routes_keep_friendly_message():
+    err = yt_dlp.utils.DownloadError("ERROR: Private video")
+    ydl = FakeYDL(info=yt_info(), error=err)
+    with pytest.raises(ExtractError, match="privado"):
+        run(ydl, ytdlp_proxy=PROXY)
+    assert ["proxy" in o for o in ydl.opts] == [True, False]
+
+
+def test_validation_errors_do_not_retry_direct():
+    ydl = FakeYDL(info=yt_info(duration=91 * 60))
+    with pytest.raises(ExtractError, match="dura más de 90 min"):
+        run(ydl, ytdlp_proxy=PROXY)
+    assert len(ydl.opts) == 1 and ydl.opts[0]["proxy"] == PROXY
